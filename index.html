@@ -138,7 +138,7 @@
 
     .roster { padding: clamp(18px, 3vw, 28px); }
 
-    .roster label {
+    .roster .names-label {
       display: block;
       font-family: Georgia, serif;
       font-size: 1.65rem;
@@ -153,6 +153,31 @@
 
     .hint { margin: 6px 0 14px; }
     .privacy { margin: 18px 0 0; }
+
+    .import-controls {
+      display: grid;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .import-controls label { font-weight: 700; }
+
+    #folder, #class-file {
+      width: 100%;
+      min-width: 0;
+      font: inherit;
+      color: inherit;
+    }
+
+    #folder::file-selector-button, #class-file {
+      padding: 8px 10px;
+      border: 1px solid #b8aacb;
+      border-radius: 10px;
+      background: #fbf9fe;
+    }
+
+    #class-file:disabled { opacity: .65; }
+    #import-status { margin: 0; overflow-wrap: anywhere; }
 
     textarea {
       display: block;
@@ -210,8 +235,17 @@
 
     <div class="layout">
       <section class="card roster" aria-label="Class roster">
-        <label for="names">Student names</label>
-        <p class="hint" id="names-hint">Enter one name per line.</p>
+        <div class="import-controls">
+          <label for="folder">Class folder</label>
+          <input id="folder" type="file" webkitdirectory aria-describedby="import-status">
+          <label for="class-file">Class roster file</label>
+          <select id="class-file" disabled>
+            <option value="">Choose a class file</option>
+          </select>
+          <p class="hint" id="import-status" role="status">Choose your Classes folder to load a TXT or CSV roster.</p>
+        </div>
+        <label class="names-label" for="names">Student names</label>
+        <p class="hint" id="names-hint">Edit the loaded names or paste one per line.</p>
         <textarea id="names" aria-describedby="names-hint" placeholder="Paste your class roster" autocomplete="off" spellcheck="false"></textarea>
         <div class="roster-footer">
           <span id="count">0 students</span>
@@ -234,6 +268,9 @@
 
   <script>
     const roster = document.querySelector("#names");
+    const folder = document.querySelector("#folder");
+    const classFile = document.querySelector("#class-file");
+    const importStatus = document.querySelector("#import-status");
     const count = document.querySelector("#count");
     const clear = document.querySelector("#clear");
     const spin = document.querySelector("#spin");
@@ -243,8 +280,135 @@
     const colors = ["#d9c5f3", "#f6d4bd", "#c3e4d9", "#f2dd9e", "#c8d8fa", "#efc8db"];
     const fullCircle = 2 * Math.PI;
     let names = [];
+    let rosterFiles = [];
     let rotation = 0;
     let spinning = false;
+    let loading = false;
+
+    function parseLines(text) {
+      return text.split(/\r\n|\n|\r/).map(name => name.trim()).filter(Boolean);
+    }
+
+    function parseCsv(text) {
+      const rows = [];
+      let row = [];
+      let field = "";
+      let quoted = false;
+
+      for (let index = 0; index < text.length; index++) {
+        const char = text[index];
+        if (quoted) {
+          if (char === '"' && text[index + 1] === '"') {
+            field += '"';
+            index++;
+          } else if (char === '"') {
+            quoted = false;
+          } else {
+            field += char;
+          }
+        } else if (char === '"' && field === "") {
+          quoted = true;
+        } else if (char === ",") {
+          row.push(field.trim());
+          field = "";
+        } else if (char === "\r" || char === "\n") {
+          row.push(field.trim());
+          if (row.some(Boolean)) rows.push(row);
+          if (char === "\r" && text[index + 1] === "\n") index++;
+          row = [];
+          field = "";
+        } else {
+          field += char;
+        }
+      }
+
+      if (quoted) throw new Error("A quoted field in this CSV is missing its closing quote.");
+      row.push(field.trim());
+      if (row.some(Boolean)) rows.push(row);
+      return rows;
+    }
+
+    function namesFromFile(file, text) {
+      if (/\.txt$/i.test(file.name)) return parseLines(text);
+
+      const rows = parseCsv(text.replace(/^\uFEFF/, ""));
+      if (!rows.length) return [];
+
+      const headers = rows[0].map(value => value.toLowerCase().replace(/[^a-z]/g, ""));
+      const full = headers.findIndex(value => ["name", "student", "studentname", "fullname", "studentfullname", "displayname"].includes(value));
+      const first = headers.findIndex(value => ["first", "firstname", "studentfirstname", "givenname"].includes(value));
+      const last = headers.findIndex(value => ["last", "lastname", "studentlastname", "surname", "familyname"].includes(value));
+
+      let imported;
+      if (full !== -1) {
+        imported = rows.slice(1).map(row => row[full] ?? "");
+      } else if (first !== -1 && last !== -1) {
+        imported = rows.slice(1).map(row => [row[first], row[last]].filter(Boolean).join(" "));
+      } else if (rows.every(row => row.length === 1)) {
+        imported = rows.map(row => row[0]);
+      } else {
+        throw new Error("Use a Name column or separate First Name and Last Name columns.");
+      }
+      return imported.map(name => name.replace(/[\r\n]+/g, " ").trim()).filter(Boolean);
+    }
+
+    function updateControls() {
+      const locked = spinning || loading;
+      roster.readOnly = locked;
+      folder.disabled = locked;
+      classFile.disabled = locked || rosterFiles.length === 0;
+      clear.disabled = locked || roster.value.length === 0;
+      spin.disabled = loading || names.length === 0;
+    }
+
+    async function loadClassFile() {
+      if (classFile.value === "" || spinning || loading) return;
+      const { file, path } = rosterFiles[Number(classFile.value)];
+      loading = true;
+      updateControls();
+      importStatus.textContent = `Loading ${path}…`;
+
+      try {
+        const imported = namesFromFile(file, await file.text());
+        if (!imported.length) throw new Error("This file has no student names.");
+        roster.value = imported.join("\n");
+        updateRoster();
+        importStatus.textContent = `Loaded ${path}`;
+      } catch (error) {
+        classFile.value = "";
+        importStatus.textContent = `Could not load ${path}. ${error.message}`;
+      } finally {
+        loading = false;
+        updateControls();
+      }
+    }
+
+    // Let the same folder be selected again after its roster files change.
+    folder.addEventListener("click", () => { folder.value = ""; });
+    folder.addEventListener("change", () => {
+      if (!folder.files.length) return;
+      rosterFiles = Array.from(folder.files)
+        .filter(file => /\.(txt|csv)$/i.test(file.name))
+        .map(file => {
+          const relative = file.webkitRelativePath;
+          return { file, path: relative.slice(relative.indexOf("/") + 1) || file.name };
+        })
+        .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+
+      classFile.replaceChildren(new Option("Choose a class file", ""));
+      rosterFiles.forEach(({ path }, index) => classFile.add(new Option(path, String(index))));
+      updateControls();
+
+      if (rosterFiles.length === 1) {
+        classFile.value = "0";
+        loadClassFile();
+      } else {
+        importStatus.textContent = rosterFiles.length
+          ? `${rosterFiles.length} roster files found. Choose one to load it.`
+          : "No TXT or CSV roster files found in this folder.";
+      }
+    });
+    classFile.addEventListener("change", loadClassFile);
 
     function drawWheel() {
       const center = wheel.width / 2;
@@ -312,10 +476,9 @@
 
     function updateRoster() {
       // Clearing the roster also resets the display to its starting position.
-      names = roster.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+      names = parseLines(roster.value);
       count.textContent = `${names.length} ${names.length === 1 ? "student" : "students"}`;
-      clear.disabled = roster.value.length === 0;
-      spin.disabled = names.length === 0;
+      updateControls();
       result.textContent = names.length ? "Ready to spin" : "Add names to get started";
       rotation = 0;
       wheel.style.transform = "rotate(0deg)";
@@ -336,12 +499,16 @@
     roster.addEventListener("input", updateRoster);
     clear.addEventListener("click", () => {
       roster.value = "";
+      if (classFile.value !== "") {
+        classFile.value = "";
+        importStatus.textContent = "Choose a class file to load its roster.";
+      }
       updateRoster();
       roster.focus();
     });
 
     spin.addEventListener("click", async () => {
-      if (spinning || !names.length) return;
+      if (spinning || loading || !names.length) return;
 
       const index = randomIndex(names.length);
       const winner = names[index];
@@ -350,8 +517,7 @@
       const finish = rotation + 5 * 360 + distance;
 
       spinning = true;
-      roster.readOnly = true;
-      clear.disabled = true;
+      updateControls();
       spin.setAttribute("aria-disabled", "true");
       result.textContent = "Spinning…";
 
@@ -376,10 +542,9 @@
 
       rotation = target;
       result.textContent = `Picked ${winner}`;
-      roster.readOnly = false;
-      clear.disabled = false;
       spin.removeAttribute("aria-disabled");
       spinning = false;
+      updateControls();
     });
 
     // Ignore text another browser visit may have restored to the form.
