@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>WheelOContact | Student Picker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Trebuchet MS", system-ui, sans-serif;
+      color: #251e35;
+      background: #f7f5fb;
+      --violet: #552e91;
+      --muted: #5d536d;
+      --line: #ddd5e8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background-image: radial-gradient(#dbd2e9 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+
+    main {
+      width: min(1080px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: clamp(24px, 5vw, 52px) 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: Georgia, serif;
+      font-size: clamp(2.4rem, 6vw, 4.4rem);
+      line-height: 1;
+      letter-spacing: -.045em;
+    }
+
+    header p {
+      margin: 12px 0 24px;
+      color: var(--muted);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .card {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: #fff;
+      box-shadow: 0 12px 28px #3224580b;
+    }
+
+    .picker {
+      display: grid;
+      justify-items: center;
+      padding: clamp(22px, 4vw, 38px) 20px 24px;
+      background: radial-gradient(ellipse at 50% 30%, #f1ebfc, #fff 75%);
+    }
+
+    .wheel {
+      position: relative;
+      width: min(100%, 440px);
+      isolation: isolate;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      box-shadow: 0 10px 26px #35255822;
+    }
+
+    .pointer {
+      position: absolute;
+      z-index: 2;
+      top: -7px;
+      left: 50%;
+      width: 28px;
+      height: 33px;
+      transform: translateX(-50%);
+      background: #251e35;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+
+    .hub {
+      position: absolute;
+      z-index: 1;
+      inset: 46%;
+      border: 3px solid #fff;
+      border-radius: 50%;
+      background: var(--violet);
+      box-shadow: 0 2px 7px #251e3550;
+      pointer-events: none;
+    }
+
+    #result {
+      width: 100%;
+      margin: 18px 0 12px;
+      min-height: 1.5em;
+      text-align: center;
+      font-size: clamp(1.05rem, 3vw, 1.45rem);
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    button, textarea { font: inherit; }
+
+    button {
+      border: 1px solid transparent;
+      border-radius: 12px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    #spin {
+      width: min(100%, 280px);
+      padding: 12px 20px;
+      background: var(--violet);
+      color: #fff;
+    }
+
+    #spin:not(:disabled):not([aria-disabled="true"]):hover { background: #422171; }
+
+    #spin:disabled, #spin[aria-disabled="true"] {
+      background: #e9e0f4;
+      color: #5c4776;
+      cursor: default;
+    }
+
+    .roster { padding: clamp(18px, 3vw, 28px); }
+
+    .roster label {
+      display: block;
+      font-family: Georgia, serif;
+      font-size: 1.65rem;
+      font-weight: 700;
+    }
+
+    .hint, .privacy {
+      color: var(--muted);
+      font-size: .9rem;
+      line-height: 1.5;
+    }
+
+    .hint { margin: 6px 0 14px; }
+    .privacy { margin: 18px 0 0; }
+
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 180px;
+      height: 260px;
+      padding: 12px;
+      resize: vertical;
+      border: 1px solid #b8aacb;
+      border-radius: 12px;
+      background: #fbf9fe;
+      color: inherit;
+      line-height: 1.55;
+    }
+
+    textarea::placeholder { color: #6b6079; }
+
+    :focus-visible {
+      outline: 3px solid #885dc0;
+      outline-offset: 3px;
+    }
+
+    .roster-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    #count { color: var(--violet); font-weight: 700; }
+
+    #clear {
+      padding: 7px 12px;
+      border-color: var(--line);
+      background: #fff;
+      color: var(--violet);
+    }
+
+    #clear:enabled:hover { background: #f3edf9; }
+    #clear:disabled { opacity: .62; cursor: default; }
+
+    @media (max-width: 670px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      textarea { height: 150px; min-height: 108px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>WheelOContact</h1>
+      <p>Pick a student at random.</p>
+    </header>
+
+    <div class="layout">
+      <section class="card roster" aria-label="Class roster">
+        <label for="names">Student names</label>
+        <p class="hint" id="names-hint">Enter one name per line.</p>
+        <textarea id="names" aria-describedby="names-hint" placeholder="Paste your class roster" autocomplete="off" spellcheck="false"></textarea>
+        <div class="roster-footer">
+          <span id="count">0 students</span>
+          <button type="button" id="clear" disabled>Clear roster</button>
+        </div>
+        <p class="privacy">Names stay in this tab and clear when you reload.</p>
+      </section>
+
+      <section class="card picker" aria-label="Student picker">
+        <div class="wheel">
+          <canvas id="wheel" width="880" height="880" aria-hidden="true"></canvas>
+          <span class="pointer" aria-hidden="true"></span>
+          <span class="hub" aria-hidden="true"></span>
+        </div>
+        <p id="result" role="status">Add names to get started</p>
+        <button type="button" id="spin" disabled>Spin the wheel</button>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const roster = document.querySelector("#names");
+    const count = document.querySelector("#count");
+    const clear = document.querySelector("#clear");
+    const spin = document.querySelector("#spin");
+    const result = document.querySelector("#result");
+    const wheel = document.querySelector("#wheel");
+    const ctx = wheel.getContext("2d");
+    const colors = ["#d9c5f3", "#f6d4bd", "#c3e4d9", "#f2dd9e", "#c8d8fa", "#efc8db"];
+    const fullCircle = 2 * Math.PI;
+    let names = [];
+    let rotation = 0;
+    let spinning = false;
+
+    function drawWheel() {
+      const center = wheel.width / 2;
+      const radius = center - 7;
+      const slice = fullCircle / (names.length || colors.length);
+
+      ctx.clearRect(0, 0, wheel.width, wheel.height);
+      ctx.save();
+      ctx.translate(center, center);
+
+      for (let index = 0; index < (names.length || colors.length); index++) {
+        const start = -Math.PI / 2 + index * slice;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, start, start + slice);
+        ctx.closePath();
+        const colorIndex = index === names.length - 1 && index % colors.length === 0 && index > 0
+          ? 2 : index % colors.length;
+        ctx.fillStyle = names.length ? colors[colorIndex] : "#f1ebf9";
+        ctx.fill();
+        // Keep separators narrow enough to leave room for large rosters.
+        if (names.length !== 1) {
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = Math.min(4, 155 * slice);
+          ctx.stroke();
+        }
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, fullCircle);
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = "#fff";
+      ctx.stroke();
+
+      ctx.fillStyle = "#251e35";
+      ctx.textBaseline = "middle";
+      const fontSize = Math.max(9, Math.min(38, 155 * slice));
+      ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+
+      names.forEach((name, index) => {
+        const middle = -Math.PI / 2 + (index + .5) * slice;
+        const flip = Math.cos(middle) < 0;
+        const characters = Array.from(name);
+        let label = characters.splice(0, 80).join("");
+        const maxWidth = radius - 104;
+        if (characters.length || ctx.measureText(label).width > maxWidth) {
+          const shortened = Array.from(label);
+          while (shortened.length && ctx.measureText(shortened.join("") + "…").width > maxWidth) {
+            shortened.pop();
+          }
+          label = shortened.join("") + "…";
+        }
+
+        ctx.save();
+        ctx.rotate(middle);
+        ctx.translate(radius - 27, 0);
+        if (flip) ctx.rotate(Math.PI);
+        ctx.textAlign = flip ? "left" : "right";
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      });
+
+      ctx.restore();
+    }
+
+    function updateRoster() {
+      // Clearing the roster also resets the display to its starting position.
+      names = roster.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+      count.textContent = `${names.length} ${names.length === 1 ? "student" : "students"}`;
+      clear.disabled = roster.value.length === 0;
+      spin.disabled = names.length === 0;
+      result.textContent = names.length ? "Ready to spin" : "Add names to get started";
+      rotation = 0;
+      wheel.style.transform = "rotate(0deg)";
+      drawWheel();
+    }
+
+    function randomIndex(length) {
+      // Reject the incomplete range so each roster entry has the same chance.
+      const range = 2 ** 32;
+      const limit = range - range % length;
+      const sample = new Uint32Array(1);
+      do {
+        crypto.getRandomValues(sample);
+      } while (sample[0] >= limit);
+      return sample[0] % length;
+    }
+
+    roster.addEventListener("input", updateRoster);
+    clear.addEventListener("click", () => {
+      roster.value = "";
+      updateRoster();
+      roster.focus();
+    });
+
+    spin.addEventListener("click", async () => {
+      if (spinning || !names.length) return;
+
+      const index = randomIndex(names.length);
+      const winner = names[index];
+      const target = 360 - (index + .5) * 360 / names.length;
+      const distance = (target - rotation + 360) % 360;
+      const finish = rotation + 5 * 360 + distance;
+
+      spinning = true;
+      roster.readOnly = true;
+      clear.disabled = true;
+      spin.setAttribute("aria-disabled", "true");
+      result.textContent = "Spinning…";
+
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reducedMotion) {
+        const animation = wheel.animate([
+          { transform: `rotate(${rotation}deg)` },
+          { transform: `rotate(${finish}deg)` }
+        ], { duration: 3200, easing: "cubic-bezier(.15, .72, .15, 1)", fill: "forwards" });
+
+        try {
+          await animation.finished;
+        } catch {
+          // Still settle on the chosen student if playback is interrupted.
+        } finally {
+          wheel.style.transform = `rotate(${target}deg)`;
+          animation.cancel();
+        }
+      } else {
+        wheel.style.transform = `rotate(${target}deg)`;
+      }
+
+      rotation = target;
+      result.textContent = `Picked ${winner}`;
+      roster.readOnly = false;
+      clear.disabled = false;
+      spin.removeAttribute("aria-disabled");
+      spinning = false;
+    });
+
+    // Ignore text another browser visit may have restored to the form.
+    roster.value = "";
+    updateRoster();
+  </script>
+</body>
+</html>
